@@ -1,6 +1,6 @@
 ---
 name: diario-docs
-description: Diario 的文档对齐流程：行为变更后同步 docs/REQUIREMENTS.md、docs/changelog.md、docs/backlog.md 及 README.md，或整理文档缺口。用户说“对齐文档 / 更新需求文档 / 补 changelog / 整理 backlog”时使用；用法：说明本次变更范围即可；经 diario-fix 完成的修复已在其第 6 步覆盖，无需重复调用；不适用于新增 docs 目录结构（走 ai-scaffold 增量）。
+description: Diario 的文档对齐流程：行为变更后同步 docs/REQUIREMENTS.md、docs/changelog.md、docs/backlog.md 及 README.md，或整理文档缺口。用户说“对齐文档 / 更新需求文档 / 补 changelog / 整理 backlog”时使用；用法：说明本次变更范围即可；经 diario-dev 完成的迭代已在其第 6 步覆盖，无需重复调用；不适用于新增 docs 目录结构（走 ai-scaffold 增量）。
 ---
 
 # diario-docs

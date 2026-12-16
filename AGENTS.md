@@ -16,7 +16,7 @@ Diario/
 ├── Tests/          # 核心模型、解析器与数据层测试
 ├── scripts/        # .app 打包、测试实例启动与发布脚本（deploy.sh）
 ├── docs/           # 需求口径、变更日志与待办清单
-├── .agents/        # 项目专属 skills（diario-fix / diario-deploy / diario-docs）
+├── .agents/        # 项目专属 skills（diario-dev / diario-deploy / diario-docs）
 ├── diario          # 正式版 CLI 二进制（/opt/homebrew/bin/diario 软链目标，未确认更新前勿动）
 └── README.md       # 面向用户的使用说明与 CLI 参考
 ```
@@ -89,7 +89,7 @@ SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk swift test --dis
 
 | 场景 | Skill |
 |---|---|
-| bug 修复 | `.agents/skills/diario-fix` |
+| 日常功能迭代 / bug 修复 | `.agents/skills/diario-dev` |
 | 测试打包 / 正式版发布 | `.agents/skills/diario-deploy` |
 | 文档对齐 | `.agents/skills/diario-docs` |
 
