@@ -42,7 +42,6 @@ public struct TaskCompactRowView: View {
 
     @State private var isHovered = false
     @State private var showQuickAddTag = false
-    @State private var quickTagInput = ""
 
     private var theme: DiarioTheme { state.theme }
     private var today: String { DateStamp.today() }
@@ -116,7 +115,6 @@ public struct TaskCompactRowView: View {
                 HStack(spacing: 6) {
                     if task.tags.isEmpty {
                         Button {
-                            quickTagInput = ""
                             showQuickAddTag = true
                         } label: {
                             Text("＋ 标签")
@@ -132,7 +130,16 @@ public struct TaskCompactRowView: View {
                         }
                         .buttonStyle(.plain)
                         .popover(isPresented: $showQuickAddTag, arrowEdge: .bottom) {
-                            quickTagPopover
+                            TaskTagPickerPopover(
+                                title: "快速加标签",
+                                existingTags: task.tags.map(\.name),
+                                allTags: state.allTags,
+                                theme: theme
+                            ) { tagName in
+                                let nextTags = mergedTagNames(existing: task.tags.map(\.name), adding: tagName)
+                                state.updateTask(id: task.id, patch: TaskPatch(tags: nextTags))
+                                showQuickAddTag = false
+                            }
                         }
                     } else {
                         ForEach(task.tags) { tag in
@@ -280,39 +287,6 @@ public struct TaskCompactRowView: View {
         .help(help)
     }
 
-    private var quickTagPopover: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("快速加标签")
-                .font(.system(size: 12, weight: .semibold))
-            TextField("输入标签名，回车添加", text: $quickTagInput)
-                .textFieldStyle(.roundedBorder)
-                .frame(width: 190)
-                .onSubmit {
-                    let clean = quickTagInput.trimmingCharacters(in: .whitespacesAndNewlines)
-                    if !clean.isEmpty {
-                        let nextTags = task.tags.map(\.name) + [clean]
-                        state.updateTask(id: task.id, patch: TaskPatch(tags: nextTags))
-                    }
-                    showQuickAddTag = false
-                }
-            if !state.allTags.isEmpty {
-                FlowLayout(spacing: 5) {
-                    ForEach(state.allTags.prefix(8)) { tag in
-                        Button("#\(tag.name)") {
-                            let nextTags = task.tags.map(\.name) + [tag.name]
-                            state.updateTask(id: task.id, patch: TaskPatch(tags: nextTags))
-                            showQuickAddTag = false
-                        }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
-                    }
-                }
-                .frame(maxWidth: 220)
-            }
-        }
-        .padding(12)
-    }
-
     private func shortMD(_ stamp: String) -> String {
         stamp.count >= 10 ? String(stamp.dropFirst(5)) : stamp
     }
@@ -406,11 +380,12 @@ public struct TaskExpandedEditCard: View {
     @State private var subtaskTitleDrafts: [Int64: String] = [:]
     @State private var subtaskNoteDrafts: [Int64: String] = [:]
     @State private var newSubtaskTitle: String = ""
+    @State private var showProjectPicker: Bool = false
     @State private var showTagPicker: Bool = false
-    @State private var newTagInput: String = ""
     @State private var showStartPicker: Bool = false
     @State private var showEndPicker: Bool = false
     @State private var showDonePicker: Bool = false
+    @State private var isTrashHovered: Bool = false
     @State private var isDropTargeted: Bool = false
     @State private var noteEditorController = ComposerEditorController()
     @State private var subtaskEditorController = ComposerEditorController()
@@ -1210,31 +1185,64 @@ public struct TaskExpandedEditCard: View {
     }
 
     private var editMetaBar: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            FlowLayout(spacing: 6) {
-                Menu {
-                    Button("无项目") {
-                        state.updateTask(id: task.id, patch: TaskPatch(projectName: .clear))
-                    }
-                    Divider()
-                    ForEach(state.allProjects) { proj in
-                        Button(proj.name) {
-                            state.updateTask(id: task.id, patch: TaskPatch(projectName: .set(proj.name)))
-                        }
-                    }
+        let projectModel = Project(id: 0, name: task.projectName, color: task.projectColor, icon: task.projectIcon)
+        let hasProject = !task.projectName.isEmpty
+        let showGroupDividers = cardContentWidth >= (task.doneAt.isEmpty ? 490 : 580)
+
+        return VStack(alignment: .leading, spacing: 9) {
+            // 第 1 行：结构化单值属性（项目 / 优先级 / 日期），统一 28pt 高度基准与玻璃材质
+            FlowLayout(spacing: 8) {
+                Button {
+                    showProjectPicker.toggle()
                 } label: {
-                    HStack(spacing: 4) {
-                        Text(task.projectName.isEmpty ? "＋ 项目" : task.projectName)
-                        Image(systemName: "chevron.down").font(.system(size: 9))
+                    HStack(spacing: 5) {
+                        if hasProject && projectModel.isEmojiBadge {
+                            Text(projectModel.badgeText)
+                                .font(.system(size: 12))
+                        } else {
+                            Image(systemName: hasProject ? "folder.fill" : "folder")
+                                .font(.system(size: 10.5, weight: .medium))
+                                .foregroundStyle(hasProject ? theme.accent : theme.textMuted)
+                        }
+                        Text(hasProject ? task.projectName : "选择项目")
+                            .font(.system(size: 12, weight: hasProject ? .medium : .regular))
+                            .foregroundStyle(hasProject ? theme.textPrimary : theme.textMuted)
+                            .lineLimit(1)
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: 8.5, weight: .semibold))
+                            .foregroundStyle(theme.textMuted)
                     }
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(task.projectName.isEmpty ? theme.textMuted : theme.textPrimary)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
-                    .background(RoundedRectangle(cornerRadius: 7).fill(Color.white.opacity(0.07)))
+                    .padding(.horizontal, 9)
+                    .frame(height: 28)
+                    .background(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(hasProject ? Color.white.opacity(0.085) : Color.white.opacity(0.05))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .strokeBorder(hasProject ? theme.borderMedium : theme.borderSubtle, lineWidth: 1)
+                    )
                 }
-                .menuStyle(.borderlessButton)
-                .fixedSize()
+                .buttonStyle(.plain)
+                .focusEffectDisabled()
+                .popover(isPresented: $showProjectPicker, arrowEdge: .bottom) {
+                    TaskProjectPickerPopover(
+                        currentProject: task.projectName,
+                        projects: state.allProjects,
+                        theme: theme
+                    ) { selectedName in
+                        if let selectedName, !selectedName.isEmpty {
+                            state.updateTask(id: task.id, patch: TaskPatch(projectName: .set(selectedName)))
+                        } else {
+                            state.updateTask(id: task.id, patch: TaskPatch(projectName: .clear))
+                        }
+                        showProjectPicker = false
+                    }
+                }
+
+                if showGroupDividers {
+                    metaGroupDivider
+                }
 
                 HStack(spacing: 2) {
                     ForEach(TaskPriority.allCases, id: \.self) { pri in
@@ -1245,149 +1253,226 @@ public struct TaskExpandedEditCard: View {
                             draftPriority = pri
                         }
                         .buttonStyle(.plain)
+                        .focusEffectDisabled()
                         .font(.system(size: 12, weight: selected ? .semibold : .regular))
-                        .foregroundStyle(selected ? theme.textPrimary : tint)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 3.5)
-                        .background(RoundedRectangle(cornerRadius: 6).fill(selected ? tint.opacity(0.28) : .clear))
+                        .foregroundStyle(selected ? theme.textPrimary : tint.opacity(0.88))
+                        .padding(.horizontal, 8.5)
+                        .frame(height: 23)
+                        .background(
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .fill(selected ? tint.opacity(0.28) : .clear)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .strokeBorder(selected ? tint.opacity(0.45) : .clear, lineWidth: 0.5)
+                        )
                     }
                 }
-                .padding(2)
-                .background(RoundedRectangle(cornerRadius: 8).fill(Color.white.opacity(0.05)))
+                .padding(2.5)
+                .frame(height: 28)
+                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.white.opacity(0.055)))
+                .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(theme.borderSubtle, lineWidth: 1))
 
-                ForEach(task.tags) { tag in
-                    let customColor = Color(hex: tag.color)
-                    HStack(spacing: 3) {
-                        Text(tag.name)
-                        Button {
-                            let rest = task.tags.filter { $0.id != tag.id }.map(\.name)
-                            state.updateTask(id: task.id, patch: TaskPatch(tags: rest))
-                        } label: {
-                            Image(systemName: "xmark").font(.system(size: 9, weight: .bold))
+                if showGroupDividers {
+                    metaGroupDivider
+                }
+
+                HStack(spacing: 6) {
+                    editDateChipButton(
+                        icon: "play.fill",
+                        iconSize: 9,
+                        prefix: "始",
+                        value: task.started,
+                        placeholder: "开始日期",
+                        highlight: task.started.isEmpty ? nil : theme.accent,
+                        isPresented: $showStartPicker
+                    ) {
+                        DateStampPickerPopover(title: "开始日期", current: task.started, theme: theme) { next in
+                            state.updateTask(id: task.id, patch: TaskPatch(started: next.isEmpty ? .clear : .set(next)))
+                            showStartPicker = false
                         }
-                        .buttonStyle(.plain)
                     }
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(customColor ?? theme.textSecondary)
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 3.5)
-                    .background(RoundedRectangle(cornerRadius: 7).fill(customColor?.opacity(0.14) ?? Color.white.opacity(0.075)))
-                }
 
-                Button("＋ 标签") {
-                    newTagInput = ""
-                    showTagPicker = true
-                }
-                .buttonStyle(.plain)
-                .font(.system(size: 11.5))
-                .foregroundStyle(theme.textSecondary)
-                .padding(.horizontal, 7)
-                .padding(.vertical, 3.5)
-                .overlay(
-                    RoundedRectangle(cornerRadius: 7)
-                        .strokeBorder(style: StrokeStyle(lineWidth: 1, dash: [3, 2]))
-                        .foregroundStyle(theme.borderMedium)
-                )
-                .popover(isPresented: $showTagPicker, arrowEdge: .bottom) {
-                    tagAddPopover
+                    editDateChipButton(
+                        icon: "clock",
+                        iconSize: 10.5,
+                        prefix: "止",
+                        value: task.ended,
+                        placeholder: "截止日期",
+                        highlight: task.isOverdue(asOf: today) ? theme.danger : (task.ended.isEmpty ? nil : theme.textPrimary),
+                        isPresented: $showEndPicker
+                    ) {
+                        DateStampPickerPopover(title: "截止日期 (DDL)", current: task.ended, theme: theme) { next in
+                            state.updateTask(id: task.id, patch: TaskPatch(ended: next.isEmpty ? .clear : .set(next)))
+                            showEndPicker = false
+                        }
+                    }
+
+                    if !task.doneAt.isEmpty {
+                        editDateChipButton(
+                            icon: "checkmark.circle",
+                            iconSize: 10.5,
+                            prefix: "完",
+                            value: task.doneAt,
+                            placeholder: "完成日期",
+                            highlight: theme.success,
+                            isPresented: $showDonePicker
+                        ) {
+                            DateStampPickerPopover(title: "完成日期（清空=重开）", current: task.doneAt, theme: theme) { next in
+                                state.updateTask(id: task.id, patch: TaskPatch(doneAt: next.isEmpty ? .clear : .set(next)))
+                                showDonePicker = false
+                            }
+                        }
+                    }
                 }
             }
 
-            HStack(spacing: 6) {
-                dateChipButton(
-                    title: task.started.isEmpty ? "开始日期" : "始 \(shortMD(task.started))",
-                    highlight: !task.started.isEmpty ? theme.accent : nil,
-                    isPresented: $showStartPicker
-                ) {
-                    DateStampPickerPopover(title: "开始日期", current: task.started) { next in
-                        state.updateTask(id: task.id, patch: TaskPatch(started: next.isEmpty ? .clear : .set(next)))
-                        showStartPicker = false
-                    }
-                }
+            // 第 2 行：多值流式标签 + 右侧移入回收站
+            HStack(alignment: .top, spacing: 8) {
+                HStack(alignment: .top, spacing: 7) {
+                    Image(systemName: "tag")
+                        .font(.system(size: 11))
+                        .foregroundStyle(theme.textMuted)
+                        .frame(height: 24)
 
-                dateChipButton(
-                    title: task.ended.isEmpty ? "截止日期" : "止 \(shortMD(task.ended))",
-                    highlight: task.isOverdue(asOf: today) ? theme.danger : (!task.ended.isEmpty ? theme.textPrimary : nil),
-                    isPresented: $showEndPicker
-                ) {
-                    DateStampPickerPopover(title: "截止日期 (DDL)", current: task.ended) { next in
-                        state.updateTask(id: task.id, patch: TaskPatch(ended: next.isEmpty ? .clear : .set(next)))
-                        showEndPicker = false
-                    }
-                }
+                    FlowLayout(spacing: 6) {
+                        ForEach(task.tags) { tag in
+                            let customColor = Color(hex: tag.color)
+                            HStack(spacing: 4) {
+                                Text(tag.name)
+                                Button {
+                                    let rest = task.tags.filter { $0.id != tag.id }.map(\.name)
+                                    state.updateTask(id: task.id, patch: TaskPatch(tags: rest))
+                                } label: {
+                                    Image(systemName: "xmark")
+                                        .font(.system(size: 8.5, weight: .bold))
+                                        .opacity(0.78)
+                                }
+                                .buttonStyle(.plain)
+                                .focusEffectDisabled()
+                            }
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundStyle(customColor ?? theme.textSecondary)
+                            .padding(.horizontal, 8)
+                            .frame(height: 24)
+                            .background(
+                                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                    .fill(customColor?.opacity(0.14) ?? Color.white.opacity(0.075))
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                    .strokeBorder(customColor?.opacity(0.28) ?? theme.borderSubtle, lineWidth: 1)
+                            )
+                        }
 
-                if !task.doneAt.isEmpty {
-                    dateChipButton(
-                        title: "完 \(shortMD(task.doneAt))",
-                        highlight: theme.success,
-                        isPresented: $showDonePicker
-                    ) {
-                        DateStampPickerPopover(title: "完成日期（清空=重开）", current: task.doneAt) { next in
-                            state.updateTask(id: task.id, patch: TaskPatch(doneAt: next.isEmpty ? .clear : .set(next)))
-                            showDonePicker = false
+                        Button {
+                            showTagPicker = true
+                        } label: {
+                            Text("＋ 标签")
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(theme.textSecondary)
+                                .padding(.horizontal, 8)
+                                .frame(height: 24)
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                        .strokeBorder(style: StrokeStyle(lineWidth: 1, dash: [3, 2]))
+                                        .foregroundStyle(theme.borderMedium)
+                                )
+                        }
+                        .buttonStyle(.plain)
+                        .focusEffectDisabled()
+                        .popover(isPresented: $showTagPicker, arrowEdge: .bottom) {
+                            TaskTagPickerPopover(
+                                title: "添加标签",
+                                existingTags: task.tags.map(\.name),
+                                allTags: state.allTags,
+                                theme: theme
+                            ) { tagName in
+                                let nextTags = mergedTagNames(existing: task.tags.map(\.name), adding: tagName)
+                                state.updateTask(id: task.id, patch: TaskPatch(tags: nextTags))
+                                showTagPicker = false
+                            }
                         }
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
 
-                Spacer()
-
-                Button("移入回收站") {
+                Button {
                     state.softDeleteTask(id: task.id)
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "trash")
+                            .font(.system(size: 10.5))
+                        Text("移入回收站")
+                            .font(.system(size: 11.5, weight: .medium))
+                    }
+                    .foregroundStyle(theme.danger.opacity(0.92))
+                    .padding(.horizontal, 8)
+                    .frame(height: 24)
+                    .background(
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .fill(isTrashHovered ? theme.dangerSoft : .clear)
+                    )
                 }
                 .buttonStyle(.plain)
-                .font(.system(size: 12))
-                .foregroundStyle(theme.danger)
-                .padding(.horizontal, 6)
-                .padding(.vertical, 4)
+                .focusEffectDisabled()
+                .onHover { isTrashHovered = $0 }
             }
         }
     }
 
-    private func dateChipButton<PopoverContent: View>(
-        title: String,
+    private var metaGroupDivider: some View {
+        Rectangle()
+            .fill(theme.hairline)
+            .frame(width: 1, height: 14)
+    }
+
+    private func editDateChipButton<PopoverContent: View>(
+        icon: String,
+        iconSize: CGFloat,
+        prefix: String,
+        value: String,
+        placeholder: String,
         highlight: Color?,
         isPresented: Binding<Bool>,
         @ViewBuilder content: @escaping () -> PopoverContent
     ) -> some View {
-        Button(title) { isPresented.wrappedValue = true }
-            .buttonStyle(.plain)
-            .font(.system(size: 11.5, weight: highlight != nil ? .medium : .regular))
-            .foregroundStyle(highlight ?? theme.textMuted)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 4)
-            .background(RoundedRectangle(cornerRadius: 7).fill((highlight ?? Color.white).opacity(highlight != nil ? 0.14 : 0.055)))
-            .popover(isPresented: isPresented, arrowEdge: .bottom, content: content)
-    }
-
-    private var tagAddPopover: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("添加标签")
-                .font(.system(size: 12, weight: .semibold))
-            TextField("如 阶段:联调 或 紧急", text: $newTagInput)
-                .textFieldStyle(.roundedBorder)
-                .frame(width: 200)
-                .onSubmit {
-                    let clean = newTagInput.trimmingCharacters(in: .whitespacesAndNewlines)
-                    if !clean.isEmpty {
-                        state.updateTask(id: task.id, patch: TaskPatch(tags: task.tags.map(\.name) + [clean]))
-                    }
-                    showTagPicker = false
-                }
-            if !state.allTags.isEmpty {
-                FlowLayout(spacing: 5) {
-                    ForEach(state.allTags.prefix(10)) { tag in
-                        Button("#\(tag.name)") {
-                            state.updateTask(id: task.id, patch: TaskPatch(tags: task.tags.map(\.name) + [tag.name]))
-                            showTagPicker = false
-                        }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
+        Button {
+            isPresented.wrappedValue = true
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: icon)
+                    .font(.system(size: iconSize, weight: .semibold))
+                    .foregroundStyle((highlight ?? theme.textMuted).opacity(value.isEmpty ? 0.85 : 0.95))
+                if value.isEmpty {
+                    Text(placeholder)
+                        .font(.system(size: 12, weight: .regular))
+                        .foregroundStyle(theme.textMuted)
+                } else {
+                    HStack(spacing: 3) {
+                        Text(prefix)
+                            .font(.system(size: 11.5))
+                            .foregroundStyle((highlight ?? theme.textSecondary).opacity(0.75))
+                        Text(shortMD(value))
+                            .font(.system(size: 12, weight: .medium, design: .monospaced))
+                            .foregroundStyle(highlight ?? theme.textPrimary)
                     }
                 }
-                .frame(maxWidth: 230)
             }
+            .padding(.horizontal, 9)
+            .frame(height: 28)
+            .background(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(highlight.map { $0.opacity(0.14) } ?? Color.white.opacity(0.05))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(highlight.map { $0.opacity(0.35) } ?? theme.borderSubtle, lineWidth: 1)
+            )
         }
-        .padding(12)
+        .buttonStyle(.plain)
+        .focusEffectDisabled()
+        .popover(isPresented: isPresented, arrowEdge: .bottom, content: content)
     }
 
     private func syncSubtaskDrafts() {
@@ -1551,45 +1636,414 @@ public struct TaskExpandedEditCard: View {
     }
 }
 
+/// 将新标签名合并到已有标签列表（忽略大小写去重，避免重复写入）。
+private func mergedTagNames(existing: [String], adding: String) -> [String] {
+    let clean = adding.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !clean.isEmpty else { return existing }
+    if existing.contains(where: { $0.caseInsensitiveCompare(clean) == .orderedSame }) {
+        return existing
+    }
+    return existing + [clean]
+}
+
+/// 紧凑暗黑玻璃项目选择弹层（支持搜索筛选、一键清空归属及直接新建项目）。
+private struct TaskProjectPickerPopover: View {
+    let currentProject: String
+    let projects: [Project]
+    let theme: DiarioTheme
+    let onSelect: (String?) -> Void
+
+    @State private var query: String = ""
+    @State private var hoveredID: Int64? = nil
+
+    private var cleanQuery: String {
+        query.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var filtered: [Project] {
+        let q = cleanQuery.lowercased()
+        if q.isEmpty { return projects }
+        return projects.filter { $0.name.lowercased().contains(q) }
+    }
+
+    private var hasExactMatch: Bool {
+        guard !cleanQuery.isEmpty else { return true }
+        return projects.contains { $0.name.caseInsensitiveCompare(cleanQuery) == .orderedSame }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("所属项目")
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(theme.textSecondary)
+                Spacer()
+                if !currentProject.isEmpty {
+                    Button("清空") {
+                        onSelect(nil)
+                    }
+                    .buttonStyle(.plain)
+                    .focusEffectDisabled()
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(theme.danger)
+                }
+            }
+
+            HStack(spacing: 6) {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(theme.textMuted)
+                TextField("搜索或新建项目…", text: $query)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 12))
+                    .foregroundStyle(theme.textPrimary)
+                    .onSubmit {
+                        if let first = filtered.first {
+                            onSelect(first.name)
+                        } else if !cleanQuery.isEmpty {
+                            onSelect(cleanQuery)
+                        }
+                    }
+                if !query.isEmpty {
+                    Button { query = "" } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.system(size: 11))
+                            .foregroundStyle(theme.textMuted)
+                    }
+                    .buttonStyle(.plain)
+                    .focusEffectDisabled()
+                }
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5.5)
+            .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.white.opacity(0.07)))
+            .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(theme.borderSubtle, lineWidth: 1))
+
+            if !cleanQuery.isEmpty && !hasExactMatch {
+                createProjectButton(name: cleanQuery)
+            }
+
+            if !filtered.isEmpty {
+                if filtered.count > 7 {
+                    ScrollView(.vertical, showsIndicators: false) {
+                        projectRows
+                    }
+                    .frame(maxHeight: 210)
+                } else {
+                    projectRows
+                }
+            } else if cleanQuery.isEmpty {
+                Text("暂无项目，输入名称回车新建")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(theme.textMuted)
+                    .padding(.vertical, 4)
+            }
+        }
+        .padding(10)
+        .frame(width: 224)
+        .fixedSize(horizontal: false, vertical: true)
+        .preferredColorScheme(.dark)
+    }
+
+    private var projectRows: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            ForEach(filtered) { proj in
+                let isCurrent = !currentProject.isEmpty && proj.name.caseInsensitiveCompare(currentProject) == .orderedSame
+                let isHovered = hoveredID == proj.id
+                Button {
+                    onSelect(proj.name)
+                } label: {
+                    HStack(spacing: 7) {
+                        if proj.isEmojiBadge {
+                            Text(proj.badgeText)
+                                .font(.system(size: 12))
+                                .frame(width: 15)
+                        } else {
+                            Image(systemName: "folder.fill")
+                                .font(.system(size: 10.5))
+                                .foregroundStyle(isCurrent ? theme.accent : theme.textMuted)
+                                .frame(width: 15)
+                        }
+                        Text(proj.name)
+                            .font(.system(size: 12, weight: isCurrent || isHovered ? .medium : .regular))
+                            .foregroundStyle(isCurrent ? theme.accent : theme.textPrimary)
+                            .lineLimit(1)
+                        Spacer(minLength: 4)
+                        if isCurrent {
+                            Image(systemName: "checkmark")
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(theme.accent)
+                        }
+                        Text("\(proj.taskCount)")
+                            .font(.system(size: 10.5, design: .monospaced))
+                            .foregroundStyle(theme.textMuted)
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 5.5)
+                    .background(
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .fill(isHovered ? theme.accentSoft : (isCurrent ? Color.white.opacity(0.06) : Color.white.opacity(0.025)))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .strokeBorder(isHovered ? theme.accentBorder : .clear, lineWidth: 1)
+                    )
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .focusEffectDisabled()
+                .onHover { inside in
+                    hoveredID = inside ? proj.id : (hoveredID == proj.id ? nil : hoveredID)
+                }
+            }
+        }
+    }
+
+    private func createProjectButton(name: String) -> some View {
+        Button {
+            onSelect(name)
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: "plus.circle.fill")
+                    .font(.system(size: 11.5))
+                Text("新建「\(name)」")
+                    .font(.system(size: 12, weight: .medium))
+                    .lineLimit(1)
+                Spacer()
+            }
+            .foregroundStyle(theme.accent)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 6)
+            .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(theme.accentSoft))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .focusEffectDisabled()
+    }
+}
+
+/// 紧凑暗黑玻璃标签添加弹层（固定窄宽 + 贴合内容高度，列表行与编辑态共用）。
+private struct TaskTagPickerPopover: View {
+    let title: String
+    let existingTags: [String]
+    let allTags: [Tag]
+    let theme: DiarioTheme
+    let onPick: (String) -> Void
+
+    @State private var input: String = ""
+    @State private var hoveredTagID: Int64? = nil
+
+    private var cleanedInput: String {
+        var trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        while trimmed.hasPrefix("#") {
+            trimmed.removeFirst()
+        }
+        return trimmed.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var candidates: [Tag] {
+        let q = cleanedInput.lowercased()
+        let available = allTags.filter { tag in
+            !existingTags.contains { $0.caseInsensitiveCompare(tag.name) == .orderedSame }
+        }
+        let filtered = q.isEmpty ? available : available.filter { $0.name.lowercased().contains(q) }
+        return Array(filtered.prefix(16))
+    }
+
+    private var shouldOfferCreate: Bool {
+        let clean = cleanedInput
+        guard !clean.isEmpty else { return false }
+        let existsInAll = allTags.contains { $0.name.caseInsensitiveCompare(clean) == .orderedSame }
+        let existsOnTask = existingTags.contains { $0.caseInsensitiveCompare(clean) == .orderedSame }
+        return !existsInAll && !existsOnTask
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text(title)
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(theme.textSecondary)
+                Spacer()
+                Text("回车添加")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(theme.textMuted)
+            }
+
+            HStack(spacing: 6) {
+                Image(systemName: "tag")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(theme.textMuted)
+                TextField("输入或筛选标签…", text: $input)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 12))
+                    .foregroundStyle(theme.textPrimary)
+                    .onSubmit {
+                        if !cleanedInput.isEmpty {
+                            onPick(cleanedInput)
+                        }
+                    }
+                if !input.isEmpty {
+                    Button { input = "" } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.system(size: 11))
+                            .foregroundStyle(theme.textMuted)
+                    }
+                    .buttonStyle(.plain)
+                    .focusEffectDisabled()
+                }
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5.5)
+            .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.white.opacity(0.07)))
+            .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(theme.borderSubtle, lineWidth: 1))
+
+            if shouldOfferCreate {
+                Button {
+                    onPick(cleanedInput)
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "plus.circle.fill")
+                            .font(.system(size: 11.5))
+                        Text("新建并添加「\(cleanedInput)」")
+                            .font(.system(size: 12, weight: .medium))
+                            .lineLimit(1)
+                        Spacer()
+                    }
+                    .foregroundStyle(theme.accent)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 6)
+                    .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(theme.accentSoft))
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .focusEffectDisabled()
+            }
+
+            if !candidates.isEmpty {
+                FlowLayout(spacing: 5) {
+                    ForEach(candidates) { tag in
+                        candidateTagButton(tag)
+                    }
+                }
+                // 显式锁定候选区宽度，防止 NSPopover 探测最小尺寸时按单列竖排撑大弹层留白
+                .frame(width: 214, alignment: .leading)
+                .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(11)
+        .frame(width: 236)
+        .fixedSize(horizontal: false, vertical: true)
+        .preferredColorScheme(.dark)
+    }
+
+    private func candidateTagButton(_ tag: Tag) -> some View {
+        let customColor = Color(hex: tag.color)
+        let isHovered = hoveredTagID == tag.id
+        let fg: Color = customColor ?? (isHovered ? theme.textPrimary : theme.textSecondary)
+        let bg: Color = isHovered
+            ? (customColor?.opacity(0.24) ?? theme.accentSoft)
+            : (customColor?.opacity(0.14) ?? Color.white.opacity(0.07))
+        let stroke: Color = isHovered
+            ? (customColor?.opacity(0.55) ?? theme.accentBorder)
+            : (customColor?.opacity(0.25) ?? theme.borderSubtle)
+
+        return Button {
+            onPick(tag.name)
+        } label: {
+            Text(tag.name)
+                .font(.system(size: 11.5, weight: isHovered ? .semibold : .medium))
+                .foregroundStyle(fg)
+                .padding(.horizontal, 8)
+                .frame(height: 24)
+                .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(bg))
+                .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(stroke, lineWidth: 1))
+        }
+        .buttonStyle(.plain)
+        .focusEffectDisabled()
+        .onHover { inside in
+            hoveredTagID = inside ? tag.id : (hoveredTagID == tag.id ? nil : hoveredTagID)
+        }
+    }
+}
+
 /// 纯日期选择浮层（支持日历点选、快捷「今天 / 明天」、以及「清空日期」）。
 public struct DateStampPickerPopover: View {
     let title: String
     let current: String
+    let theme: DiarioTheme
     let onCommit: (String) -> Void
 
     @State private var pickedDate: Date
 
-    public init(title: String, current: String, onCommit: @escaping (String) -> Void) {
+    public init(title: String, current: String, theme: DiarioTheme = DiarioTheme(), onCommit: @escaping (String) -> Void) {
         self.title = title
         self.current = current
+        self.theme = theme
         self.onCommit = onCommit
         self._pickedDate = State(initialValue: DateStamp.date(from: current) ?? Date())
     }
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(title)
-                .font(.system(size: 12.5, weight: .semibold))
-            DatePicker("", selection: $pickedDate, displayedComponents: .date)
+            HStack {
+                Text(title)
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(theme.textPrimary)
+                Spacer()
+                Text(DateStamp.string(from: pickedDate))
+                    .font(.system(size: 11.5, weight: .medium, design: .monospaced))
+                    .foregroundStyle(theme.accent)
+            }
+
+            DatePicker("", selection: $pickedDate, displayedComponents: [.date])
                 .datePickerStyle(.graphical)
                 .labelsHidden()
-            HStack(spacing: 8) {
-                Button("今天") { onCommit(DateStamp.today()) }
+                .tint(theme.accent)
+
+            Divider().overlay(theme.hairline)
+
+            HStack(spacing: 6) {
+                dateQuickButton("今天") { onCommit(DateStamp.today()) }
                 if let tomorrow = DateStamp.addingDays(1, to: DateStamp.today()) {
-                    Button("明天") { onCommit(tomorrow) }
+                    dateQuickButton("明天") { onCommit(tomorrow) }
                 }
                 Spacer()
                 if !current.isEmpty {
                     Button("清空") { onCommit("") }
-                        .foregroundStyle(.red)
+                        .buttonStyle(.plain)
+                        .focusEffectDisabled()
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(theme.danger)
+                        .padding(.horizontal, 8)
+                        .frame(height: 26)
+                        .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(theme.dangerSoft))
                 }
                 Button("确定") { onCommit(DateStamp.string(from: pickedDate)) }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.plain)
+                    .focusEffectDisabled()
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(Color.white)
+                    .padding(.horizontal, 12)
+                    .frame(height: 26)
+                    .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(theme.accent))
             }
-            .controlSize(.small)
         }
         .padding(12)
         .frame(width: 280)
+        .fixedSize(horizontal: false, vertical: true)
+        .preferredColorScheme(.dark)
+    }
+
+    private func dateQuickButton(_ label: String, action: @escaping () -> Void) -> some View {
+        Button(label, action: action)
+            .buttonStyle(.plain)
+            .focusEffectDisabled()
+            .font(.system(size: 11.5))
+            .foregroundStyle(theme.textSecondary)
+            .padding(.horizontal, 8)
+            .frame(height: 26)
+            .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.white.opacity(0.07)))
     }
 }
 

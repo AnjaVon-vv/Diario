@@ -351,7 +351,7 @@ public struct SidebarView: View {
     }
 }
 
-/// 轻量级自动换行流式布局（用于标签胶囊与快捷插入片）。
+/// 轻量级自动换行流式布局（用于标签胶囊与快捷插入片，行内子项垂直居中对齐）。
 public struct FlowLayout: Layout {
     public var spacing: CGFloat = 6
 
@@ -359,43 +359,57 @@ public struct FlowLayout: Layout {
         self.spacing = spacing
     }
 
-    public func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let maxW = proposal.width ?? .infinity
-        var curX: CGFloat = 0
-        var curY: CGFloat = 0
-        var rowH: CGFloat = 0
-        var usedW: CGFloat = 0
+    private struct Row {
+        var items: [(subview: LayoutSubview, size: CGSize)] = []
+        var width: CGFloat = 0
+        var height: CGFloat = 0
+    }
+
+    private func computeRows(maxWidth: CGFloat, subviews: Subviews) -> [Row] {
+        var rows: [Row] = []
+        var current = Row()
 
         for sub in subviews {
             let sz = sub.sizeThatFits(.unspecified)
-            if curX > 0 && curX + sz.width > maxW {
-                curY += rowH + spacing
-                curX = 0
-                rowH = 0
+            if !current.items.isEmpty && current.width + spacing + sz.width > maxWidth {
+                rows.append(current)
+                current = Row()
             }
-            curX += sz.width + spacing
-            usedW = max(usedW, curX - spacing)
-            rowH = max(rowH, sz.height)
+            if !current.items.isEmpty {
+                current.width += spacing
+            }
+            current.items.append((sub, sz))
+            current.width += sz.width
+            current.height = max(current.height, sz.height)
         }
-        let resolvedW = proposal.width.map { $0.isFinite ? $0 : usedW } ?? usedW
-        return CGSize(width: resolvedW, height: curY + rowH)
+        if !current.items.isEmpty {
+            rows.append(current)
+        }
+        return rows
+    }
+
+    public func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let maxW = proposal.width ?? .infinity
+        let rows = computeRows(maxWidth: maxW, subviews: subviews)
+        let totalH = rows.enumerated().reduce(CGFloat(0)) { acc, entry in
+            acc + entry.element.height + (entry.offset > 0 ? spacing : 0)
+        }
+        let maxUsedW = rows.map(\.width).max() ?? 0
+        let resolvedW = proposal.width.map { $0.isFinite ? $0 : maxUsedW } ?? maxUsedW
+        return CGSize(width: resolvedW, height: totalH)
     }
 
     public func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        var curX = bounds.minX
+        let rows = computeRows(maxWidth: bounds.width, subviews: subviews)
         var curY = bounds.minY
-        var rowH: CGFloat = 0
-
-        for sub in subviews {
-            let sz = sub.sizeThatFits(.unspecified)
-            if curX > bounds.minX && curX + sz.width > bounds.maxX {
-                curY += rowH + spacing
-                curX = bounds.minX
-                rowH = 0
+        for row in rows {
+            var curX = bounds.minX
+            for item in row.items {
+                let centeredY = curY + (row.height - item.size.height) / 2
+                item.subview.place(at: CGPoint(x: curX, y: centeredY), proposal: ProposedViewSize(item.size))
+                curX += item.size.width + spacing
             }
-            sub.place(at: CGPoint(x: curX, y: curY), proposal: ProposedViewSize(sz))
-            curX += sz.width + spacing
-            rowH = max(rowH, sz.height)
+            curY += row.height + spacing
         }
     }
 }
